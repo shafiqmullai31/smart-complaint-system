@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "740107515640",
+    "project_id": "smart-complaints-2d4cc",
+    "storage_bucket": "smart-complaints-2d4cc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:740107515640:android:41ddcb7ffd689caeb3ad0d",
+        "android_client_info": {
+          "package_name": "edu.college.smartcomplaint"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCH7tLaA0Zlk1kP7aWuZ5a0XyTmDvhLVOw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

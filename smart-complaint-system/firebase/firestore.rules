@@ -1,0 +1,150 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return hasUserDoc() && userRole() == 'admin';
+    }
+
+    function isStudent() {
+      return hasUserDoc() && userRole() == 'student';
+    }
+
+    function isActiveStaff() {
+      return hasUserDoc() &&
+        userRole() == 'staff' &&
+        exists(/databases/$(database)/documents/staff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true;
+    }
+
+    function canAccessComplaint(cid) {
+      let c = get(/databases/$(database)/documents/complaints/$(cid)).data;
+      return isAdmin() ||
+        (isStudent() && c.studentId == request.auth.uid) ||
+        (isActiveStaff() && c.assignedStaffId == request.auth.uid);
+    }
+
+    function canAccessComplaintAfter(cid) {
+      let c = getAfter(/databases/$(database)/documents/complaints/$(cid)).data;
+      return isAdmin() ||
+        (isStudent() && c.studentId == request.auth.uid) ||
+        (isActiveStaff() && c.assignedStaffId == request.auth.uid);
+    }
+
+    // Users: self profile read, admin reads all, students can list admins to send reopen notifications.
+    match /users/{uid} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid ||
+        isAdmin() ||
+        resource.data.role == 'admin'
+      );
+      allow create: if isSignedIn() && (
+        (request.auth.uid == uid && request.resource.data.role == 'student') ||
+        (isAdmin() && request.resource.data.role == 'staff')
+      );
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Staff directory and active flag.
+    match /staff/{staffId} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == staffId);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Complaint categories.
+    match /categories/{name} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Ticket counter used inside a transaction when students submit complaints.
+    match /counters/tickets {
+      allow read: if isSignedIn();
+      allow create, update: if (isStudent() || isAdmin()) &&
+        request.resource.data.keys().hasOnly(['last']) &&
+        request.resource.data.last is int;
+      allow delete: if false;
+    }
+
+    // Chat sessions belong strictly to their owner.
+    match /chat_sessions/{sid} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isStudent() && request.resource.data.userId == request.auth.uid;
+      allow update: if isStudent() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.userId == resource.data.userId;
+      allow delete: if false;
+    }
+
+    // Anonymous complaint summaries used for similarity search (no student/staff identifiers).
+    match /complaint_summaries/{cid} {
+      allow read: if isSignedIn();
+      allow create, update: if (isStudent() || isActiveStaff() || isAdmin()) &&
+        request.resource.data.keys().hasOnly([
+          'title', 'description', 'category', 'status', 'resolutionNotes', 'createdAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Complaints and their timeline history subcollection.
+    match /complaints/{cid} {
+      allow read: if isAdmin() ||
+        (isStudent() && resource.data.studentId == request.auth.uid) ||
+        (isActiveStaff() && resource.data.assignedStaffId == request.auth.uid);
+      allow create: if isStudent() &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.status == 'Submitted';
+      allow update: if isAdmin() ||
+        (isActiveStaff() && resource.data.assignedStaffId == request.auth.uid) ||
+        (isStudent() &&
+          resource.data.studentId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'openedAt', 'resolvedAt', 'escalated', 'updatedAt']) &&
+          request.resource.data.status in ['Closed', 'Reopened']);
+      allow delete: if false;
+
+      match /history/{hid} {
+        allow read: if canAccessComplaint(cid);
+        allow create: if canAccessComplaintAfter(cid);
+        allow update, delete: if false;
+      }
+    }
+
+    // Feedback records (one per resolution round).
+    match /feedback/{fid} {
+      allow get: if isAdmin() ||
+        (isSignedIn() && resource == null) ||
+        (isStudent() && resource.data.studentId == request.auth.uid) ||
+        (isActiveStaff() && resource.data.staffId == request.auth.uid);
+      allow list: if isAdmin() ||
+        (isStudent() && resource.data.studentId == request.auth.uid) ||
+        (isActiveStaff() && resource.data.staffId == request.auth.uid);
+      allow create: if isStudent() &&
+        request.resource.data.studentId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // In-app notifications.
+    match /notifications/{nid} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.userId == resource.data.userId;
+      allow delete: if false;
+    }
+  }
+}
